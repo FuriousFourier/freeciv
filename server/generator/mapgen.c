@@ -114,15 +114,14 @@ static bool make_island(int islemass, int starters,
    storing rivers temporarily. */
 struct river_map {
   struct dbv blocked;
-  struct dbv ok;
 
   /* Road-like extras that block a river: all those but the one the river
    * is made of. */
   bv_extras blocking_extras;
 
-  /* Tiles marked in 'ok', each once, in the order they were marked.
-   * Lets us apply or clear a river by touching only its own tiles
-   * instead of scanning the whole map. */
+  /* Tiles of the river being made, in the order they were visited.
+   * Lets us apply a river by touching only its own tiles instead of
+   * scanning the whole map. */
   int *ok_list;
   int ok_count;
   int ok_alloc;
@@ -706,36 +705,21 @@ static void river_blockmark(struct river_map *privermap,
 }
 
 /**********************************************************************//**
-  Marks a tile as part of the river being made. Each tile is recorded
-  once in ok_list.
+  Adds a tile to the river being made.
+
+  A river never visits a tile twice: make_river() blockmarks every tile it
+  leaves, and the next tile has to pass river_test_blocked(). So each tile
+  is added at most once.
 **************************************************************************/
-static void river_ok_set(struct river_map *privermap, int tindex)
+static void river_ok_add(struct river_map *privermap, int tindex)
 {
-  if (dbv_isset(&privermap->ok, tindex)) {
-    return;
-  }
-
-  dbv_set(&privermap->ok, tindex);
-
   if (privermap->ok_count >= privermap->ok_alloc) {
-    privermap->ok_alloc = privermap->ok_alloc > 0 ? privermap->ok_alloc * 2 : 256;
+    privermap->ok_alloc = privermap->ok_alloc > 0
+      ? privermap->ok_alloc * 2 : 256;
     privermap->ok_list = fc_realloc(privermap->ok_list,
                                     privermap->ok_alloc * sizeof(int));
   }
   privermap->ok_list[privermap->ok_count++] = tindex;
-}
-
-/**********************************************************************//**
-  Forgets the river tiles marked so far (clears only the bits we set).
-**************************************************************************/
-static void river_ok_clear(struct river_map *privermap)
-{
-  int i;
-
-  for (i = 0; i < privermap->ok_count; i++) {
-    dbv_clr(&privermap->ok, privermap->ok_list[i]);
-  }
-  privermap->ok_count = 0;
 }
 
 /**********************************************************************//**
@@ -871,7 +855,7 @@ static bool make_river(struct river_map *privermap, struct tile *ptile,
 
   while (TRUE) {
     /* Mark the current tile as river. */
-    river_ok_set(privermap, tile_index(ptile));
+    river_ok_add(privermap, tile_index(ptile));
     log_debug("The tile at (%d, %d) has been marked as river in river_map.",
               TILE_XY(ptile));
 
@@ -1008,7 +992,6 @@ static void make_rivers(void)
   set_all_ocean_tiles_placed();
 
   dbv_init(&rivermap.blocked, MAP_INDEX_SIZE);
-  dbv_init(&rivermap.ok, MAP_INDEX_SIZE);
   rivermap.ok_list = nullptr;
   rivermap.ok_count = 0;
   rivermap.ok_alloc = 0;
@@ -1062,7 +1045,7 @@ static void make_rivers(void)
 
       /* Reset river map before making a new river. */
       dbv_clr_all(&rivermap.blocked);
-      river_ok_clear(&rivermap);
+      rivermap.ok_count = 0;
 
       road_river = river_types[fc_rand(river_type_count)];
 
@@ -1117,7 +1100,6 @@ static void make_rivers(void)
   } /* end while; */
 
   dbv_free(&rivermap.blocked);
-  dbv_free(&rivermap.ok);
   free(rivermap.ok_list);
 
   destroy_placed_map();
